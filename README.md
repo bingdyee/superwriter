@@ -5,6 +5,10 @@
 运行、开发和构建依赖均以当前最新稳定版为最低版本，不设置版本上限。
 `uv.lock` 固定实际安装版本；后续执行 `uv lock --upgrade && uv sync` 更新到最新兼容版本。
 
+本仓库同时是一个 **Agent 技能**：根目录 `SKILL.md` 定义触发条件与工作流，`scripts/wr_export.py`
+是面向助手和脚本的入口，`weread_exporter/` 是引擎，CLI 只是引擎的一种调用方式。
+技能用法见「[作为技能使用](#作为技能使用)」，直接调 CLI 见下一节。
+
 ### 安装与运行
 
 先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，然后在项目根目录执行：
@@ -96,6 +100,33 @@ uv run weread-exporter export 'output/书名_BOOK_ID' -f pdf --pdf-font /path/to
 支持 ReportLab 可读取的 TTF/TTC。未找到系统中文字体时回退到 `STSong-Light`，
 这种回退依赖 PDF 阅读器提供中文字体；跨设备分享建议明确指定可嵌入的中文字体。
 
+### 作为技能使用
+
+仓库根目录就是技能根目录，安装即注册：
+
+```bash
+# 默认软链：技能指向本仓库，改代码即时生效，与仓库共用 venv 和登录态
+bash scripts/install.sh
+
+# 或复制成独立副本（自带运行时，需重新 uv sync 并扫码登录）
+bash scripts/install.sh --copy
+```
+
+技能入口按子命令工作，输出稳定 JSON，便于助手解析：
+
+```bash
+python3 scripts/wr_export.py doctor                       # 环境自检
+python3 scripts/wr_export.py resolve "长安的荔枝"           # 书名/链接/ID → 阅读器 slug
+python3 scripts/wr_export.py export "长安的荔枝" --all -f epub
+python3 scripts/wr_export.py offline output/书名_ID -f pdf  # 缓存转格式，不需登录
+python3 scripts/wr_export.py login                         # 扫码
+python3 scripts/wr_export.py status --job /tmp/wr_x.json    # 轮询长任务
+```
+
+`wr_export.py` 只做三件事：解析书籍标识、把长任务写成可轮询的 job 文件、输出 JSON；
+下载、解密、排版全部转发给 `weread_exporter`。整本下载耗时长，后台运行时用 `--job-file`
+配合 `status` 查看进度，中断后同参数加 `--cache` 续传。
+
 ### 配置
 
 参考 [`config/config.example.json`](config/config.example.json)：
@@ -144,9 +175,12 @@ WEREAD_TEST_BROWSER_CHANNEL=chrome uv run pytest
 ### 项目结构
 
 ```text
-weread-exporter/
-  weread_exporter/          # Python 包
-  tests/                   # 自动化测试
+weread-exporter/             # 仓库根 = 技能根
+  SKILL.md                   # 技能定义：触发条件、工作流、排错
+  scripts/                   # 技能入口：wr_export.py、install.sh
+  references/                # 引擎完整参数与行为
+  weread_exporter/           # 引擎（Python 包）
+  tests/                     # 自动化测试
   config/config.example.json
   pyproject.toml
   uv.lock

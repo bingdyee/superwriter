@@ -37,9 +37,24 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["weread_exporter"]
 
+[tool.uv]
+link-mode = "copy" # Copy from the cache instead of linking since it's a mounted volume
+index-strategy = "unsafe-first-match"
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple"
+default = true
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+
+[[tool.uv.index]]
+url = "https://pypi.org/simple"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 markers = ["browser: local Chromium integration tests (requires playwright install chromium)"]
 
 [tool.ruff]
@@ -52,6 +67,9 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.hatch.build.targets.sdist]
 include = [
     "weread_exporter/", 
+    "SKILL.md",
+    "scripts/",
+    "references/",
     "tests/", 
     "config/config.example.json", 
     "README.md", 

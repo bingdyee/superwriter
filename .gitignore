@@ -9,5 +9,6 @@ build/
 data/
 output/
 tmp/
+.pytest-tmp/
 config/config.json
 .DS_Store
