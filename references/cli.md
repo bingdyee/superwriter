@@ -34,6 +34,16 @@ uv run weread-exporter login [--config PATH] [--channel chrome|msedge|chromium] 
 
 打开浏览器扫码，回到终端确认后保存登录态。会强制 `headless = false`。
 
+技能入口额外提供非交互模式，适合助手/脚本调用：
+
+```bash
+python3 scripts/wr_export.py login --wait 180            # 打开浏览器后轮询 .wr_avatar，最多等 180 秒
+python3 scripts/wr_export.py login --wait 180 --user-data-dir /path/to/profile
+```
+
+`--wait 0`（默认）等价于原交互式 CLI。非交互模式直接复用引擎的 `browser_session`，
+登录成功即关闭浏览器，cookie 由持久化上下文写入 `user-data-dir`。
+
 ## download
 
 ```bash

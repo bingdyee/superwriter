@@ -157,7 +157,7 @@ def resolve(query: str) -> dict:
 # --------------------------------------------------------------------------- 执行原 CLI
 
 
-def base_command() -> list[str]:
+def uv_command() -> list[str]:
     if not shutil.which("uv"):
         fail("未找到 uv，请先安装 https://docs.astral.sh/uv/getting-started/installation/")
     home = project_dir()
@@ -166,7 +166,56 @@ def base_command() -> list[str]:
             f"找不到 weread-exporter 项目：{home}。"
             "请设置环境变量 WEREAD_EXPORTER_HOME 指向项目目录。"
         )
-    return ["uv", "run", "--project", str(home), "weread-exporter"]
+    return ["uv", "run", "--project", str(home)]
+
+
+def base_command() -> list[str]:
+    return uv_command() + ["weread-exporter"]
+
+
+BROWSER_CANDIDATES = {
+    "chrome": [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    ],
+    "msedge": [
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/usr/bin/microsoft-edge",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    ],
+}
+_CHANNEL: dict = {}
+
+
+def detect_channel() -> str | None:
+    """内置 Chromium 缺失时回退到系统 Chrome/Edge，避免升级 Playwright 后直接崩溃。"""
+    if "value" in _CHANNEL:
+        return _CHANNEL["value"]
+    _CHANNEL["value"] = None
+    probe = subprocess.run(  # noqa: S603
+        uv_command()
+        + [
+            "python",
+            "-c",
+            "from playwright.sync_api import sync_playwright as s\n"
+            "with s() as p: print(p.chromium.executable_path)",
+        ],
+        cwd=str(project_dir()),
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+    )
+    bundled = probe.stdout.strip().splitlines()[-1] if probe.stdout.strip() else ""
+    if bundled and Path(bundled).exists():
+        return None
+    for channel, candidates in BROWSER_CANDIDATES.items():
+        if any(Path(path).exists() for path in candidates):
+            _CHANNEL["value"] = channel
+            return channel
+    return None
 
 
 def collect_files(directory: Path, book_id: str) -> list[dict]:
@@ -315,8 +364,11 @@ def command_export(args) -> None:
         command += ["--pdf-font", str(Path(args.pdf_font).expanduser())]
     if args.config:
         command += ["--config", str(Path(args.config).expanduser())]
-    if args.channel:
-        command += ["--channel", args.channel]
+    channel = args.channel or detect_channel()
+    if channel:
+        command += ["--channel", channel]
+        if not args.channel:
+            print(f"内置 Chromium 不可用，改用系统浏览器：{channel}", file=sys.stderr)
 
     job_file = Path(args.job_file).expanduser() if args.job_file else job_path(output_root, book_id)
     meta = {
@@ -392,17 +444,97 @@ def command_offline(args) -> None:
     raise SystemExit(0 if state["status"] == "done" else 1)
 
 
+LOGIN_SCRIPT = r"""
+import asyncio, os, sys
+
+from weread_exporter.browser import browser_session
+from weread_exporter.models import Config
+
+SITE = "https://weread.qq.com"
+wait = float(os.environ.get("WRE_WAIT", "0"))
+channel = os.environ.get("WRE_CHANNEL") or None
+profile = os.environ.get("WRE_PROFILE") or None
+
+
+async def main():
+    settings = Config()
+    settings.browser.headless = False
+    if channel:
+        settings.browser.channel = channel
+    if profile:
+        from pathlib import Path
+
+        settings.browser.user_data_dir = Path(profile)
+    async with browser_session(settings.browser) as context:
+        page = context.pages[0] if context.pages else await context.new_page()
+        try:
+            await page.goto(SITE, wait_until="domcontentloaded")
+        except Exception as error:
+            print("LOGIN_NAV_FAILED %s" % error, flush=True)
+            return 2
+        print("LOGIN_BROWSER_READY", flush=True)
+        print("请在打开的浏览器窗口中扫码登录微信读书……", flush=True)
+        deadline = asyncio.get_running_loop().time() + wait
+        while asyncio.get_running_loop().time() < deadline:
+            try:
+                if await page.locator(".wr_avatar").first.count():
+                    await asyncio.sleep(2)
+                    print("LOGIN_OK", flush=True)
+                    return 0
+            except Exception:
+                pass
+            await asyncio.sleep(1)
+        print("LOGIN_TIMEOUT", flush=True)
+        return 1
+
+
+sys.exit(asyncio.run(main()))
+"""
+
+
 def command_login(args) -> None:
+    home = project_dir()
+    if args.wait:
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "WRE_WAIT": str(args.wait),
+                "WRE_CHANNEL": args.channel or detect_channel() or "",
+                "WRE_PROFILE": str(Path(args.user_data_dir).expanduser())
+                if args.user_data_dir
+                else "",
+            }
+        )
+        command = uv_command() + ["python", "-c", LOGIN_SCRIPT]
+        print(
+            f"正在打开浏览器，请在 {int(args.wait)} 秒内完成扫码登录……",
+            file=sys.stderr,
+        )
+        result = subprocess.run(  # noqa: S603
+            command, cwd=str(home), env=environment, check=False
+        )
+        emit(
+            {
+                "ok": result.returncode == 0,
+                "exit_code": result.returncode,
+                "message": "登录态已保存"
+                if result.returncode == 0
+                else "登录未完成：超时或浏览器启动失败",
+            }
+        )
+        raise SystemExit(result.returncode)
+
     command = base_command() + ["login"]
-    if args.channel:
-        command += ["--channel", args.channel]
+    channel = args.channel or detect_channel()
+    if channel:
+        command += ["--channel", channel]
     if args.config:
         command += ["--config", str(Path(args.config).expanduser())]
     print(
         "即将打开浏览器，请在窗口中扫码登录，登录成功后回到终端按回车。",
         file=sys.stderr,
     )
-    result = subprocess.run(command, cwd=str(project_dir()), check=False)  # noqa: S603
+    result = subprocess.run(command, cwd=str(home), check=False)  # noqa: S603
     emit({"ok": result.returncode == 0, "exit_code": result.returncode})
     raise SystemExit(result.returncode)
 
@@ -531,6 +663,13 @@ def build_parser() -> argparse.ArgumentParser:
     login_parser = sub.add_parser("login", help="扫码登录并保存登录态")
     login_parser.add_argument("--channel", choices=["chrome", "msedge", "chromium"])
     login_parser.add_argument("--config")
+    login_parser.add_argument(
+        "--wait",
+        type=float,
+        default=0,
+        help="非交互模式：打开浏览器后轮询登录态，最多等待 N 秒（0 表示用原交互式 CLI）",
+    )
+    login_parser.add_argument("--user-data-dir", help="登录态保存目录，默认 data/user-data")
     login_parser.set_defaults(func=command_login)
 
     status_parser = sub.add_parser("status", help="查看任务进度")

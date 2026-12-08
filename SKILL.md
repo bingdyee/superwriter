@@ -122,8 +122,8 @@ python3 scripts/wr_export.py export "<书名>" --all -f epub --dry-run
 # 从已有缓存离线转换（不需浏览器、不需登录）
 python3 scripts/wr_export.py offline "output/<书名>_<ID>" -f pdf -f txt
 
-# 扫码登录（会打开浏览器，需用户在场）
-python3 scripts/wr_export.py login
+# 扫码登录（--wait 打开浏览器后自动轮询登录态，不需要回终端按回车）
+python3 scripts/wr_export.py login --wait 180
 
 # 最近任务
 python3 scripts/wr_export.py status
@@ -146,8 +146,10 @@ output/.jobs/        # 任务状态与日志
 
 | 现象 | 原因与处理 |
 | --- | --- |
-| `登录已失效，请先运行 ... login` | 无界面模式没有登录态。让用户 `login` 扫码，或改 `--headed` |
+| `登录已失效，请先运行 ... login` | 无界面模式没有登录态。让用户 `login --wait 180` 扫码，或改 `--headed` |
 | `未检测到登录状态` | 扫码未完成或未保存，重新 `login` |
+| `Executable doesn't exist ... chromium_headless_shell` | Playwright 升级后内置浏览器未装。`uv run playwright install chromium`；入口已内置自动回退到系统 Chrome/Edge，通常无需干预 |
+| `未找到章节：xxx` | 章节名与阅读器目录不一致（如「封面」「版权信息」有时不在正文目录）。改用 `--all` 或换一个正文章节名 |
 | `无法读取目录：页面结构或初始化脚本可能已改变` | 阅读器前端改版，需适配 `weread_exporter/hooks.py`、`downloader.py`，不要反复重试 |
 | `未找到正文解密入口，阅读器脚本可能已更新` | 同上，属上游变更 |
 | `正文为空；请检查当前账号是否能阅读本章` | 未购买/无权限/试读，告知用户，别重试 |

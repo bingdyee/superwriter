@@ -19,6 +19,9 @@ uv sync
 uv run playwright install chromium
 uv run weread-exporter login
 
+
+uv run weread-exporter download aaa324f0813ab8eb2g0171c1 -f markdown --cache
+
 # 全书同时导出四种格式，每种格式一个文件
 uv run weread-exporter download fa3322105ca0ecfa382cac6 --all \
   -f epub -f pdf -f markdown -f txt --cache
